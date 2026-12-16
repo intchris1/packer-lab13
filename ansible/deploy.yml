@@ -1,0 +1,117 @@
+---
+- name: Create VM from the Packer image
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    vm_name: flask-vm-prvis-sbitneva
+    zone: ru-central1-d
+    subnet_id: fl8etj6kqo1c5cplj2hg
+    image_family: flask-nginx
+    ssh_user: ubuntu
+    ssh_pubkey: "{{ lookup('env', 'HOME') }}/.ssh/yc_lab.pub"
+    ssh_privkey: "{{ lookup('env', 'HOME') }}/.ssh/yc_lab"
+  tasks:
+    - name: Check whether the VM already exists
+      command: "yc compute instance get --name {{ vm_name }} --format json"
+      register: vm_get
+      changed_when: false
+      failed_when: false
+
+    - name: Prepare ssh-keys metadata for the ubuntu user
+      copy:
+        dest: /tmp/yc-ssh-keys.txt
+        content: "ubuntu:{{ lookup('file', ssh_pubkey) }}"
+      when: vm_get.rc != 0
+
+    - name: Create the VM from the image family (only if absent)
+      command: >-
+        yc compute instance create
+        --name {{ vm_name }}
+        --zone {{ zone }}
+        --platform standard-v3
+        --cores 2 --memory 2 --core-fraction 20
+        --create-boot-disk image-family={{ image_family }},size=10,type=network-hdd
+        --network-interface subnet-id={{ subnet_id }},nat-ip-version=ipv4
+        --metadata-from-file ssh-keys=/tmp/yc-ssh-keys.txt
+        --format json
+      when: vm_get.rc != 0
+      register: vm_create
+
+    - name: Read VM info
+      command: "yc compute instance get --name {{ vm_name }} --format json"
+      register: vm_info
+      changed_when: false
+
+    - name: Extract public IP address
+      set_fact:
+        vm_ip: "{{ (vm_info.stdout | from_json).network_interfaces[0].primary_v4_address.one_to_one_nat.address }}"
+
+    - name: Show public IP
+      debug:
+        msg: "VM {{ vm_name }} public IP: {{ vm_ip }}"
+
+    - name: Wait for SSH to come up
+      wait_for:
+        host: "{{ vm_ip }}"
+        port: 22
+        delay: 5
+        timeout: 300
+
+    - name: Register the VM in the in-memory inventory
+      add_host:
+        name: "{{ vm_ip }}"
+        groups: flask_vm
+        ansible_user: "{{ ssh_user }}"
+        ansible_ssh_private_key_file: "{{ ssh_privkey }}"
+        ansible_ssh_common_args: "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
+
+- name: Ensure application services are enabled and running
+  hosts: flask_vm
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Wait until the VM accepts connections
+      wait_for_connection:
+        timeout: 180
+
+    - name: Ensure Flask service is enabled and started
+      systemd:
+        name: flaskapp
+        enabled: true
+        state: started
+
+    - name: Ensure nginx is enabled and started
+      systemd:
+        name: nginx
+        enabled: true
+        state: started
+
+- name: Verify the application over HTTP
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    vm_name: flask-vm-prvis-sbitneva
+  tasks:
+    - name: Re-read VM info
+      command: "yc compute instance get --name {{ vm_name }} --format json"
+      register: vm_info2
+      changed_when: false
+
+    - name: Extract public IP again
+      set_fact:
+        vm_ip: "{{ (vm_info2.stdout | from_json).network_interfaces[0].primary_v4_address.one_to_one_nat.address }}"
+
+    - name: Request the application page on port 80
+      uri:
+        url: "http://{{ vm_ip }}/"
+        return_content: true
+      register: page
+      until: page.status == 200
+      retries: 15
+      delay: 6
+
+    - name: Show the returned page
+      debug:
+        msg: "{{ page.content }}"

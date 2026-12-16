@@ -1,0 +1,17 @@
+# секреты и ключи — в репозиторий не добавляем
+*.pem
+*.key
+*_key.json
+key.json
+sa-key.json
+id_rsa*
+id_ed25519*
+yc_lab*
+
+# артефакты packer/ansible
+packer_cache/
+.packer.d/
+crash.log
+*.log
+.idea/
+__pycache__/

@@ -1,0 +1,49 @@
+---
+- name: Install Python and build tools
+  apt:
+    name:
+      - python3
+      - python3-venv
+      - python3-pip
+    state: present
+    update_cache: true
+
+- name: Create application directory
+  file:
+    path: /opt/flaskapp
+    state: directory
+    owner: www-data
+    group: www-data
+    mode: "0755"
+
+- name: Copy application code
+  copy:
+    src: "{{ app_src_dir }}/{{ item }}"
+    dest: "/opt/flaskapp/{{ item }}"
+    owner: www-data
+    group: www-data
+    mode: "0644"
+  loop:
+    - app.py
+    - requirements.txt
+  notify: Restart flaskapp
+
+- name: Create virtualenv and install dependencies
+  pip:
+    requirements: /opt/flaskapp/requirements.txt
+    virtualenv: /opt/flaskapp/venv
+    virtualenv_command: python3 -m venv
+
+- name: Install systemd unit for the Flask app
+  copy:
+    src: flaskapp.service
+    dest: /etc/systemd/system/flaskapp.service
+    mode: "0644"
+  notify: Restart flaskapp
+
+- name: Enable Flask app service for autostart on boot
+  systemd:
+    name: flaskapp
+    enabled: true
+    daemon_reload: true
+    state: started

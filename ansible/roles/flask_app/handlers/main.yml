@@ -1,0 +1,6 @@
+---
+- name: Restart flaskapp
+  systemd:
+    name: flaskapp
+    state: restarted
+    daemon_reload: true
